@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `monitoring/wal_archiver.sql`, `monitoring/wal_retention.sql` and `monitoring/disk_full_risk.sql` - catch a full WAL volume early: failing WAL archiving, replication slots holding WAL, and WAL, temp file and database sizes. All run with `pg_monitor`
 - `GETTING-STARTED.md` - Comprehensive beginner's guide with installation, first steps, and workflow examples
 - README.md updated with prominent link to getting started guide for new users
 

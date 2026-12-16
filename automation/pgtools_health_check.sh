@@ -220,6 +220,8 @@ declare -A ESSENTIAL_SCRIPTS=(
     ["Replication Status"]="monitoring/replication.sql"
     ["Transaction Wraparound"]="monitoring/txid.sql"
     ["Backup Validation"]="backup/backup_validation.sql"
+    ["WAL Archiving"]="monitoring/wal_archiver.sql"
+    ["WAL Retention"]="monitoring/wal_retention.sql"
 )
 
 # shellcheck disable=SC2034 # referenced via nameref when selecting script set
