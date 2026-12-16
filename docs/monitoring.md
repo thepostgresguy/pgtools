@@ -21,6 +21,9 @@ psql -d mydb -f monitoring/locks.sql                    # Check for blocking que
 psql -d mydb -f monitoring/replication.sql              # Verify replication health
 psql -d mydb -f monitoring/txid.sql                     # Monitor transaction wraparound
 psql -d mydb -f monitoring/connection_pools.sql         # Check connection efficiency
+psql -d mydb -f monitoring/wal_archiver.sql             # Verify WAL archiving is succeeding
+psql -d mydb -f monitoring/wal_retention.sql            # Find slots holding WAL
+psql -d mydb -f monitoring/disk_full_risk.sql           # WAL, temp files and data sizes
 ```
 
 ### Emergency Response Commands
@@ -203,6 +206,35 @@ VACUUM FREEZE ANALYZE;
 -- Check progress
 SELECT datname, age(datfrozenxid) FROM pg_database;
 ```
+
+### 💾 Disk-Full Prevention Scripts
+
+A Postgres volume fills from three directions: data you keep, WAL you cannot release, and work that spills to disk. Kubernetes only checks that the container is running, and CloudNativePG waits for a human once the disk is full instead of failing over. These scripts show the problem before then.
+
+#### `wal_archiver.sql`
+**Purpose:** Detect broken or lagging WAL archiving
+
+When archiving fails, Postgres keeps every unarchived segment and retries. `pg_wal` grows at the full write rate until the volume is full. A failure is current when `last_failed_time` is newer than `last_archived_time`. The script also counts segments still waiting to be archived.
+
+#### `wal_retention.sql`
+**Purpose:** Find what is holding WAL
+
+Lists every replication slot with the WAL it retains, largest first. An inactive slot with a large `retained_wal` is the usual cause (for example a logical slot left by a stopped CDC connector). `max_slot_wal_keep_size = -1` means there is no cap. Slots named `_cnpg_*` belong to CloudNativePG replicas.
+
+```sql
+-- Only after you know who owned the slot. Its consumer has to start over.
+SELECT pg_drop_replication_slot('slot_name');
+```
+Never delete files from `pg_wal` by hand.
+
+#### `disk_full_risk.sql`
+**Purpose:** One-page view of WAL on disk, temp file activity and database sizes
+
+It cannot see free filesystem space. Check that from the host, for example on Kubernetes:
+```bash
+kubectl exec pg-main-1 -c postgres -- df -h /var/lib/postgresql/data /var/lib/postgresql/wal
+```
+**Alert on:** projected time until full (not a fixed percentage), rising `failed_count`, and inactive slots retaining more than a few GB.
 
 ### 📡 Connection Monitoring Scripts
 
