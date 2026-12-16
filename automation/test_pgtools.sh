@@ -120,7 +120,7 @@ HAS_PG_STAT_STATEMENTS="false"
 HAS_PG_BUFFERCACHE="false"
 
 detect_environment_capabilities() {
-    # Superuser gate — permission_audit.sql and switch_pg_wal_file.sql need it.
+    # Superuser gate — permission_audit.sql needs it.
     local is_super
     if is_super="$(psql -tA -c "SELECT current_setting('is_superuser', true);" 2>/dev/null)"; then
         if [[ "$(echo "$is_super" | tr -d '[:space:]')" != "on" ]]; then
@@ -199,7 +199,10 @@ test_extensions_available() {
 # Directories that contribute .sql files to the syntax test corpus. Kept as an
 # allowlist rather than a recursive find so we can intentionally exclude folders
 # (e.g. timescaledb/, which only runs under a TimescaleDB-enabled cluster).
+# The repo root is scanned one level deep only, so it adds the top-level
+# scripts (cache-hit.sql, top-queries.sql, ...) without re-scanning subfolders.
 SQL_TEST_DIRS=(
+    "$PGTOOLS_ROOT"
     "$PGTOOLS_ROOT/administration"
     "$PGTOOLS_ROOT/backup"
     "$PGTOOLS_ROOT/configuration"
@@ -215,11 +218,22 @@ SQL_TEST_DIRS=(
 # is true so limited-role CI runs don't report false failures.
 SQL_REQUIRES_SUPERUSER=(
     "security/permission_audit.sql"
+)
+
+# Files that change database or server state when run. The suite must stay safe
+# to point at a real database, so these are never executed, whatever the
+# connection's privileges. Keep this list short: a script that only *suggests*
+# changes (prints ALTER/VACUUM text) belongs in the normal corpus, and template
+# sections inside read-only scripts should be commented-out examples instead.
+#   - maintenance/switch_pg_wal_file.sql: pg_switch_wal() forces a WAL segment
+#     switch; it is not transactional, so it can't be rolled back.
+SQL_MUTATING=(
     "maintenance/switch_pg_wal_file.sql"
 )
 
 # Files that require pg_stat_statements.
 SQL_REQUIRES_PG_STAT_STATEMENTS=(
+    "top-queries.sql"
     "optimization/missing_indexes.sql"
     "performance/query_performance_profiler.sql"
     "troubleshooting/postgres_troubleshooting_queries.sql"
@@ -236,6 +250,10 @@ SQL_REQUIRES_PG_BUFFERCACHE=(
 # TimescaleDB-only files. Always skipped by the syntax test; covered separately
 # when the test runs against a TimescaleDB-enabled instance.
 SQL_REQUIRES_TIMESCALEDB=(
+    "cagg-stats.sql"
+    "chunk-stats.sql"
+    "compression-stats.sql"
+    "job-errors.sql"
     "administration/NonHypertables.sql"
 )
 
@@ -259,6 +277,7 @@ test_sql_syntax() {
     local dir
     local sql_file
     local rel_path
+    local depth
 
     for dir in "${SQL_TEST_DIRS[@]}"; do
         if [[ ! -d "$dir" ]]; then
@@ -266,8 +285,16 @@ test_sql_syntax() {
             continue
         fi
 
+        depth=2
+        [[ "$dir" == "$PGTOOLS_ROOT" ]] && depth=1
+
         while IFS= read -r -d '' sql_file; do
             rel_path="${sql_file#"$PGTOOLS_ROOT"/}"
+
+            if _sql_list_contains "$rel_path" "${SQL_MUTATING[@]}"; then
+                [[ "$VERBOSE" == "true" ]] && log "Skipping state-changing script (never executed by tests): $rel_path"
+                continue
+            fi
 
             if _sql_list_contains "$rel_path" "${SQL_REQUIRES_TIMESCALEDB[@]}"; then
                 [[ "$VERBOSE" == "true" ]] && log "Skipping TimescaleDB-only script: $rel_path"
@@ -298,7 +325,7 @@ test_sql_syntax() {
             elif [[ "$VERBOSE" == "true" ]]; then
                 log "OK: $rel_path"
             fi
-        done < <(find "$dir" -maxdepth 2 -type f -name '*.sql' -print0)
+        done < <(find "$dir" -maxdepth "$depth" -type f -name '*.sql' -print0)
     done
 
     return "$failed"
